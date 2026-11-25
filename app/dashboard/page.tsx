@@ -229,7 +229,12 @@ export default function DashboardHome() {
                       </td>
                       <td className="px-2 py-2 text-slate-700">{o.customerName || '—'}</td>
                       <td className="px-2 py-2"><span className={statusPill[o.orderStatus] || 'pill-gray'}>{o.orderStatus}</span></td>
-                      <td className="px-2 py-2"><span className={statusPill[o.paymentStatus] || 'pill-gray'}>{o.paymentStatus}</span></td>
+                      <td className="px-2 py-2">
+                        {/* A cancelled order that was never paid is not "pending" — nothing is due (owner 2026-11-25). */}
+                        {o.orderStatus === 'cancelled' && o.paymentStatus === 'pending'
+                          ? <span className="pill-gray">not paid</span>
+                          : <span className={statusPill[o.paymentStatus] || 'pill-gray'}>{o.paymentStatus}</span>}
+                      </td>
                       <td className="px-2 py-2 text-right font-medium">{inr(o.totalAmount)}</td>
                       <td className="px-2 py-2 text-right text-slate-500 whitespace-nowrap">{dateShort(o.createdAt)}</td>
                     </tr>

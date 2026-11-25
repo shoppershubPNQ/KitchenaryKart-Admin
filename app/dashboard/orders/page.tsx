@@ -157,7 +157,9 @@ function OrdersList() {
                 <td className="px-4 py-2">
                   {o.replacementOfId != null || o.paymentMethod === 'replacement'
                     ? <span className="pill-gray">replacement</span>
-                    : <span className={statusPill[o.paymentStatus] || 'pill-gray'}>{o.paymentStatus}</span>}
+                    : o.orderStatus === 'cancelled' && o.paymentStatus === 'pending'
+                      ? <span className="pill-gray">not paid</span>
+                      : <span className={statusPill[o.paymentStatus] || 'pill-gray'}>{o.paymentStatus}</span>}
                 </td>
                 <td className="px-4 py-2 text-right">
                   <a href={`/api/orders/${o.id}/invoice`} target="_blank" rel="noopener" className="text-xs text-slate-600 hover:text-brand">{o.replacementOfId != null || o.paymentMethod === 'replacement' ? 'Challan ↗' : 'Invoice ↗'}</a>
