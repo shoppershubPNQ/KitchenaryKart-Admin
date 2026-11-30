@@ -103,6 +103,17 @@ export interface InvoiceInput {
    *  fills in (lib/bank-details.ts). Needs at least the account number and IFSC; otherwise nothing is drawn and the
    *  invoice renders exactly as before. */
   bank?: BankDetails | null;
+  /** EXPORT proforma only (owner 2026-11-30, Stockroom Cafe Kuwait, under LUT): printed in place of the
+   *  reverse-charge line, e.g. "Supply meant for export under LUT without payment of IGST". Without it every
+   *  invoice renders exactly as before. */
+  exportNote?: string;
+  /** EXPORT proforma only: replaces the "Shipping Fee" row's label and value text (e.g. "Freight to Kuwait",
+   *  "Extra, at actuals") when international freight is not known yet. Without it the row is unchanged. */
+  shippingRow?: { label: string; value?: string };
+  /** EXPORT proforma only (owner's CA, 2026-11-30): print NO GST anywhere — no GST column values, no GST total
+   *  row, and "Value of Goods" instead of "Excluding GST Price (Net Price)". The lines are passed at 0% with
+   *  the website price as the unit price. Without it every invoice renders exactly as before. */
+  hideGst?: boolean;
 }
 
 export interface BankDetails {
@@ -312,7 +323,7 @@ export async function renderInvoicePdf(inv: InvoiceInput): Promise<Buffer> {
       qty:  { x: leftX + 205,  w: 36,  label: 'Qty', align: 'center' as const },
       unit: { x: leftX + 241,  w: 74,  label: challan ? 'Unit Value' : 'Unit Price', align: 'right' as const },
       disc: { x: leftX + 315,  w: 62,  label: 'Discount', align: 'right' as const },
-      gst:  { x: leftX + 377,  w: 66,  label: 'GST', align: 'right' as const },
+      gst:  { x: leftX + 377,  w: 66,  label: inv.hideGst ? '' : 'GST', align: 'right' as const },
       tot:  { x: leftX + 443,  w: 80,  label: challan ? 'Value' : 'Total', align: 'right' as const },
     };
     const tableRight = leftX + contentW;
@@ -432,13 +443,15 @@ export async function renderInvoicePdf(inv: InvoiceInput): Promise<Buffer> {
         { width: cols.disc.w - PAD * 2, align: cols.disc.align, ...cellOpts },
       );
 
-      // GST: amount (on discounted value) + small rate. A challan charges none.
-      doc.fillColor('#1A1A1A').fontSize(9).text(challan ? 'Nil' : inrPlain(it.lineGst), cols.gst.x + PAD, y + PAD, {
-        width: cols.gst.w - PAD * 2, align: cols.gst.align, ...cellOpts,
-      });
-      doc.fontSize(7).fillColor('#777').text(challan ? 'not charged' : `${it.taxPercent}%`, cols.gst.x + PAD, y + PAD + 11, {
-        width: cols.gst.w - PAD * 2, align: cols.gst.align, ...cellOpts,
-      });
+      // GST: amount (on discounted value) + small rate. A challan charges none. An export PI with hideGst prints nothing.
+      if (!inv.hideGst) {
+        doc.fillColor('#1A1A1A').fontSize(9).text(challan ? 'Nil' : inrPlain(it.lineGst), cols.gst.x + PAD, y + PAD, {
+          width: cols.gst.w - PAD * 2, align: cols.gst.align, ...cellOpts,
+        });
+        doc.fontSize(7).fillColor('#777').text(challan ? 'not charged' : `${it.taxPercent}%`, cols.gst.x + PAD, y + PAD + 11, {
+          width: cols.gst.w - PAD * 2, align: cols.gst.align, ...cellOpts,
+        });
+      }
 
       // Total (Net Value + GST)
       doc.font('Body-Bold').fontSize(9).fillColor('#1A1A1A').text(
@@ -514,15 +527,16 @@ export async function renderInvoicePdf(inv: InvoiceInput): Promise<Buffer> {
       sumRow('Amount charged (free replacement)', inrPlain(0));
       sumRow('GST charged', inrPlain(0));
     } else {
-      sumRow('Excluding GST Price (Net Price)', inrPlain(s.netPrice));
+      sumRow(inv.hideGst ? 'Value of Goods' : 'Excluding GST Price (Net Price)', inrPlain(s.netPrice));
       if (s.discountPct > 0) {
         sumRow(`Discount (${inv.discountLabel ?? `${s.discountPct}%`})`, `- ${inrPlain(s.discountAmount)}`, { color: '#0A7D33' });
       }
       if (s.discountPct > 0) {
         sumRow('Net Value', inrPlain(s.netValue));
       }
-      sumRow(`Shipping Fee${s.shipping === 0 ? ' (Free)' : ''}`, inrPlain(s.shipping));
-      sumRow(`GST (${s.gstRateLabel})`, inrPlain(s.gstAmount));
+      if (inv.shippingRow) sumRow(inv.shippingRow.label, inv.shippingRow.value ?? inrPlain(s.shipping));
+      else sumRow(`Shipping Fee${s.shipping === 0 ? ' (Free)' : ''}`, inrPlain(s.shipping));
+      if (!inv.hideGst) sumRow(`GST (${s.gstRateLabel})`, inrPlain(s.gstAmount));
       if (s.roundOff !== 0) {
         sumRow('Round Off', `${s.roundOff > 0 ? '+ ' : '- '}${inrPlain(Math.abs(s.roundOff))}`);
       }
@@ -617,7 +631,7 @@ export async function renderInvoicePdf(inv: InvoiceInput): Promise<Buffer> {
       .text(
         challan
           ? `Free replacement, without consideration, of goods supplied against order ${challan.againstOrder}${challan.againstInvoice ? ` (invoice ${challan.againstInvoice})` : ''}. Not a sale — no GST is charged on this challan.`
-          : 'Whether tax is payable under reverse charge — No',
+          : inv.exportNote ?? 'Whether tax is payable under reverse charge — No',
         leftX,
         y,
         { width: contentW },
