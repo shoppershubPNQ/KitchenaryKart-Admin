@@ -105,6 +105,8 @@ export async function POST(req: NextRequest) {
         code: body.couponCode,
         subtotal,
         customerPhone: body.customerPhone,
+        // DB-priced lines, so spare parts are left out of the coupon (owner 2026-12-01).
+        items: itemsToCreate.map((i) => ({ sku: i.productSku, lineTotal: i.lineTotal })),
       });
       if (!result.valid) {
         // Reject the order so the customer can fix/remove the coupon

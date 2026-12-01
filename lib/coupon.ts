@@ -49,16 +49,59 @@ function roundPaise(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * Coupons never discount SPARE PARTS (owner 2026-12-01: "sirf bade products pe
+ * lagna chahiye, spare parts pe nahi"). A cart line is a spare part when its
+ * listing (the parent product, for a size SKU) is in the SPARE PARTS category
+ * or its name starts with "Spare"/"Spares" (waffle plates, fryer baskets etc.
+ * sit in HOT EQUIPMENT but are named "Spares for …").
+ */
+export async function spareSkus(skus: string[]): Promise<Set<string>> {
+  const list = [...new Set(skus.filter(Boolean))];
+  if (!list.length) return new Set();
+  const isSpare = (p: { category: string | null; name: string }) =>
+    /spare/i.test(p.category ?? '') || /^\s*spares?\b/i.test(p.name);
+  const [products, variants] = await Promise.all([
+    prisma.product.findMany({ where: { sku: { in: list } }, select: { sku: true, category: true, name: true } }),
+    prisma.productVariant.findMany({
+      where: { skuSuffix: { in: list } },
+      select: { skuSuffix: true, product: { select: { category: true, name: true } } },
+    }),
+  ]);
+  const out = new Set<string>();
+  for (const p of products) if (isSpare(p)) out.add(p.sku);
+  for (const v of variants) if (v.skuSuffix && isSpare(v.product)) out.add(v.skuSuffix);
+  return out;
+}
+
 export async function validateCoupon(opts: {
   code: string;
   subtotal: number;
   customerPhone?: string | null;
+  /** Cart lines. When given, spare-part lines are left out of the amount the
+   *  coupon works on (discount, minimum order). Checkout always passes them. */
+  items?: Array<{ sku: string; lineTotal: number }>;
 }): Promise<CouponValidationResult> {
   const code = (opts.code || '').trim().toUpperCase();
-  const subtotal = Number(opts.subtotal) || 0;
+  const cartSubtotal = Number(opts.subtotal) || 0;
 
   if (!code) return fail('Please enter a coupon code.');
-  if (subtotal <= 0) return fail('Your cart is empty.');
+  if (cartSubtotal <= 0) return fail('Your cart is empty.');
+
+  // The amount the coupon works on: the cart minus its spare-part lines.
+  let subtotal = cartSubtotal;
+  let spareExcluded = false;
+  if (opts.items?.length) {
+    const spares = await spareSkus(opts.items.map((i) => i.sku));
+    if (spares.size) {
+      const eligible = opts.items
+        .filter((i) => !spares.has(i.sku))
+        .reduce((s, i) => s + (Number(i.lineTotal) || 0), 0);
+      subtotal = Math.min(cartSubtotal, roundPaise(eligible));
+      spareExcluded = true;
+      if (subtotal <= 0) return fail('Coupon codes do not apply to spare parts.');
+    }
+  }
 
   const coupon = await prisma.coupon.findUnique({ where: { code } });
   if (!coupon) return fail('This coupon code is not valid.');
@@ -75,7 +118,7 @@ export async function validateCoupon(opts: {
   const minOrder = coupon.minOrderValue ? Number(coupon.minOrderValue) : 0;
   if (minOrder > 0 && subtotal < minOrder) {
     return fail(
-      `Add ₹${roundRupees(minOrder - subtotal).toLocaleString('en-IN')} more to use this coupon (min order ₹${roundRupees(minOrder).toLocaleString('en-IN')}).`,
+      `Add ₹${roundRupees(minOrder - subtotal).toLocaleString('en-IN')} more to use this coupon (min order ₹${roundRupees(minOrder).toLocaleString('en-IN')}${spareExcluded ? ', spare parts not counted' : ''}).`,
     );
   }
 
@@ -125,7 +168,7 @@ export async function validateCoupon(opts: {
   return {
     valid: true,
     discountAmount: discount,
-    message: `Coupon applied — ${label} (−₹${discount.toLocaleString('en-IN')})`,
+    message: `Coupon applied — ${label} (−₹${discount.toLocaleString('en-IN')})${spareExcluded ? ' · not applicable on spare parts' : ''}`,
     coupon: {
       id: coupon.id,
       code: coupon.code,
