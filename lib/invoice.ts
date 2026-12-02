@@ -114,6 +114,10 @@ export interface InvoiceInput {
    *  row, and "Value of Goods" instead of "Excluding GST Price (Net Price)". The lines are passed at 0% with
    *  the website price as the unit price. Without it every invoice renders exactly as before. */
   hideGst?: boolean;
+  /** PI scripts only (HDFC compliance 2026-12-02): a different seal image (PNG/JPEG buffer) in place of the
+   *  embedded Kitchenary Kart stamp — e.g. the legal-name "SHOPPERS HUB PNQ" stamp when the PI is issued in the
+   *  legal name. Without it every invoice keeps the embedded stamp. */
+  stampImage?: Buffer;
 }
 
 export interface BankDetails {
@@ -602,10 +606,11 @@ export async function renderInvoicePdf(inv: InvoiceInput): Promise<Buffer> {
     // Company seal/stamp over the signatory line (auto on every invoice
     // once assets/stamp.png is embedded). Wrapped in try/catch so a bad
     // image can never break invoice generation on the live payment path.
-    if (STAMP_BUFFER) {
+    const stampBuf = inv.stampImage ?? STAMP_BUFFER;
+    if (stampBuf) {
       const stampSize = 66;
       try {
-        doc.image(STAMP_BUFFER, rightX + colW - stampSize, wordsBlockY + 12, {
+        doc.image(stampBuf, rightX + colW - stampSize, wordsBlockY + 12, {
           fit: [stampSize, stampSize],
         });
       } catch (e) {
