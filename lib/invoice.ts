@@ -118,6 +118,9 @@ export interface InvoiceInput {
    *  embedded Kitchenary Kart stamp — e.g. the legal-name "SHOPPERS HUB PNQ" stamp when the PI is issued in the
    *  legal name. Without it every invoice keeps the embedded stamp. */
   stampImage?: Buffer;
+  /** PI scripts only (owner 2026-12-04, Kuwait goods-only PI): print no shipping/freight row when shipping is 0.
+   *  Without it every invoice keeps its shipping row. */
+  hideShippingRow?: boolean;
 }
 
 export interface BankDetails {
@@ -538,7 +541,8 @@ export async function renderInvoicePdf(inv: InvoiceInput): Promise<Buffer> {
       if (s.discountPct > 0) {
         sumRow('Net Value', inrPlain(s.netValue));
       }
-      if (inv.shippingRow) sumRow(inv.shippingRow.label, inv.shippingRow.value ?? inrPlain(s.shipping));
+      if (inv.hideShippingRow && !s.shipping) { /* PI script, no freight on it: no shipping row at all */ }
+      else if (inv.shippingRow) sumRow(inv.shippingRow.label, inv.shippingRow.value ?? inrPlain(s.shipping));
       else sumRow(`Shipping Fee${s.shipping === 0 ? ' (Free)' : ''}`, inrPlain(s.shipping));
       if (!inv.hideGst) sumRow(`GST (${s.gstRateLabel})`, inrPlain(s.gstAmount));
       if (s.roundOff !== 0) {
