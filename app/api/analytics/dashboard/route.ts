@@ -79,6 +79,11 @@ const PAID_WHERE: Prisma.OrderWhereInput = {
   replacementOfId: null,
 };
 
+// Export orders (owner 2026-12-04, Kuwait order KK-MX2Z4TOT): the international courier freight (e.g. FedEx) is on
+// the invoice and in the GST report, but it is passed straight to the courier, so the dashboard's SALES leave it out.
+// Such an order is marked with shippingMethod starting "Export" (set when the export order is recorded).
+const EXPORT_FREIGHT_WHERE: Prisma.OrderWhereInput = { shippingMethod: { startsWith: 'Export' } };
+
 /** createdAt filter for a resolved window; `{}` when the window is unbounded. */
 function inRange(start: Date | null, end: Date | null): Prisma.OrderWhereInput {
   if (!start) return {};
@@ -115,7 +120,7 @@ async function compute(period: ResolvedPeriod): Promise<CachedStats> {
     prisma.order.count(),
     prisma.order.aggregate({ _sum: { totalAmount: true }, where: PAID_WHERE }),
     // Average order value across paid orders.
-    prisma.order.aggregate({ _avg: { totalAmount: true }, where: PAID_WHERE }),
+    prisma.order.aggregate({ _avg: { totalAmount: true }, _count: { _all: true }, where: PAID_WHERE }),
     prisma.order.count({ where: { createdAt: { gte: startOfToday } } }),
     prisma.order.aggregate({
       _sum: { totalAmount: true },
@@ -179,6 +184,21 @@ async function compute(period: ResolvedPeriod): Promise<CachedStats> {
     `,
   ]);
 
+  // Export freight to leave out of sales (see EXPORT_FREIGHT_WHERE), per window. Export freight carries no GST, so
+  // the ex-GST shippingCost is the whole amount in totalAmount.
+  const freightIn = (where: Prisma.OrderWhereInput) =>
+    prisma.order.aggregate({ _sum: { shippingCost: true }, where: { ...PAID_WHERE, ...EXPORT_FREIGHT_WHERE, ...where } });
+  const [fAll, fToday, fPeriod, fPrev] = await Promise.all([
+    freightIn({}),
+    freightIn({ createdAt: { gte: startOfToday } }),
+    freightIn(periodWhere),
+    freightIn(prevWhere),
+  ]);
+  const fr = (a: { _sum: { shippingCost: unknown } }) => Number(a._sum.shippingCost ?? 0);
+  const totalRevenue = Number(totalRevenueAgg._sum.totalAmount ?? 0) - fr(fAll);
+  const periodRevenue = Number(periodAgg._sum.totalAmount ?? 0) - fr(fPeriod);
+  const paidCount = paidAgg._count._all;
+
   return {
     period: {
       key: period.key,
@@ -187,17 +207,17 @@ async function compute(period: ResolvedPeriod): Promise<CachedStats> {
       compareLabel: period.compareLabel,
     },
     totalOrders,
-    totalRevenue: Number(totalRevenueAgg._sum.totalAmount ?? 0),
+    totalRevenue,
     totalCustomers,
     totalProducts,
     todayOrders,
-    todayRevenue: Number(todayRevenueAgg._sum.totalAmount ?? 0),
-    periodRevenue: Number(periodAgg._sum.totalAmount ?? 0),
-    prevPeriodRevenue: Number(prevPeriodAgg._sum.totalAmount ?? 0),
+    todayRevenue: Number(todayRevenueAgg._sum.totalAmount ?? 0) - fr(fToday),
+    periodRevenue,
+    prevPeriodRevenue: Number(prevPeriodAgg._sum.totalAmount ?? 0) - fr(fPrev),
     periodOrders: periodAgg._count._all,
     periodNewCustomers,
-    periodAvgOrderValue: Number(periodAgg._avg.totalAmount ?? 0),
-    avgOrderValue: Number(paidAgg._avg.totalAmount ?? 0),
+    periodAvgOrderValue: periodAgg._count._all ? periodRevenue / periodAgg._count._all : 0,
+    avgOrderValue: paidCount ? totalRevenue / paidCount : 0,
     pendingOrders,
     toShipOrders,
     pendingPayments,
