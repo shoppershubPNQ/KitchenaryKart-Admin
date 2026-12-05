@@ -14,7 +14,9 @@ export const GET = withAuth(async (req) => {
     const sql = `
       SELECT
         DATE_TRUNC('${trunc}', created_at) AS date,
-        COALESCE(SUM(total_amount), 0)::float AS revenue,
+        -- Export orders (shipping_method 'Export…'): the international courier freight is passed to the courier, not a
+        -- sale (owner 2026-12-05, Kuwait) — same rule as the dashboard's EXPORT_FREIGHT_WHERE.
+        COALESCE(SUM(total_amount - CASE WHEN shipping_method LIKE 'Export%' THEN shipping_cost ELSE 0 END), 0)::float AS revenue,
         COUNT(*)::bigint AS orders
       FROM orders
       WHERE created_at >= NOW() - INTERVAL '${intervalDays} days'

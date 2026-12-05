@@ -207,7 +207,7 @@ async function metricsFor(since: Date, until: Date, staffIds: string[]): Promise
     FROM j`);
 
   const moneyRows = await prisma.$queryRaw<Array<{ orders: bigint; revenue: number | null }>>`
-    SELECT COUNT(*) AS orders, COALESCE(SUM(o.total_amount), 0)::float AS revenue
+    SELECT COUNT(*) AS orders, COALESCE(SUM(o.total_amount - CASE WHEN o.shipping_method LIKE 'Export%' THEN o.shipping_cost ELSE 0 END), 0)::float AS revenue
     FROM orders o
     WHERE o.created_at >= ${since} AND o.created_at < ${until} AND ${PAID}`;
 
@@ -292,7 +292,7 @@ async function seriesFor(since: Date, until: Date, staffIds: string[]): Promise<
 
   const money = await prisma.$queryRaw<Array<{ day: Date; orders: bigint; revenue: number | null }>>`
     SELECT DATE_TRUNC('day', ${istTime(Prisma.sql`o.created_at`)}) AS day,
-           COUNT(*) AS orders, COALESCE(SUM(o.total_amount), 0)::float AS revenue
+           COUNT(*) AS orders, COALESCE(SUM(o.total_amount - CASE WHEN o.shipping_method LIKE 'Export%' THEN o.shipping_cost ELSE 0 END), 0)::float AS revenue
     FROM orders o
     WHERE o.created_at >= ${since} AND o.created_at < ${until} AND ${PAID}
     GROUP BY 1 ORDER BY 1`;
